@@ -108,6 +108,7 @@
       initials: initials(name),
       grade: roster.grade_label || (ci && ci.grade_label) || '',
       team: roster.team_name || (ci && ci.team_name) || '',
+      skills: roster.skills || [],
       score: (sc.totals || {})[name],
       rank: gradeRank || ranked.rank || null,
       of: gradeRank ? sameGrade.length : ranking.length,
@@ -161,7 +162,7 @@
         el('b', {}, p.score === undefined || p.score === null ? '—' : Math.round(p.score)),
         el('span', {}, 'score')),
       el('div', { class: 'pc-face' },
-        ring(e.utilisation, tone.utilisation(e.utilisation), 76),
+        ring(e.utilisation, tone.utilisation(e.utilisation, name), 76),
         el('span', { class: 'pc-avatar' }, p.initials)),
       el('div', { class: 'pc-rank' },
         p.rank ? el('b', {}, `${p.rank}`) : null,
@@ -169,11 +170,14 @@
     el('div', { class: 'pc-name' }, name,
       name === state.myself ? el('span', { class: 'pill pill-ok pc-you' }, 'You') : null),
     el('div', { class: 'pc-sub' }, [p.grade, p.team].filter(Boolean).join(' · ') || 'No grade or team yet'),
+    p.skills.length ? el('div', { class: 'opt-skills', title: 'Good at (Team, Edit)' },
+      ...p.skills.slice(0, 4).map((k) => el('span', { class: 'opt-skill' }, k)),
+      p.skills.length > 4 ? el('span', { class: 'opt-skill' }, `+${p.skills.length - 4}`) : null) : null,
     signal ? el('span', { class: `pc-signal pill pill-${SIGNAL_TONE[signal.key] || 'info'}` }, signal.label) : null,
     el('div', { class: 'pc-stats' },
       statRow('Efficiency', fmt.ratio(e.cpi), (e.cpi || 0) / 1.4, tone.cpi(e.cpi),
         'Earned per man-month spent (CPI)'),
-      statRow('Real work', pct(e.utilisation), (e.utilisation || 0) / 1.2, tone.utilisation(e.utilisation),
+      statRow('Real work', pct(e.utilisation), (e.utilisation || 0) / 1.2, tone.utilisation(e.utilisation, name),
         'Busy on real work: project and proposal hours against the hours they were there to work'),
       statRow('Plan kept', pct(e.plan_adherence), (e.plan_adherence || 0) / 1.2, tone.target(e.plan_adherence),
         'Booked against what the plan said, to date'),
@@ -222,11 +226,10 @@
     }
     await gather();
     const maxima = maximaOf(names);
-    const order = names.slice().sort((a, b) => {
-      const ra = personOf(a).rank || 99;
-      const rb = personOf(b).rank || 99;
-      return ra - rb || a.localeCompare(b);
-    });
+    // Highest score first, as the caption says (the # on each card is the
+    // rank within their own grade, which is a different order).
+    const scoreOf = (n) => { const v = personOf(n).score; return typeof v === 'number' ? v : -1; };
+    const order = names.slice().sort((a, b) => scoreOf(b) - scoreOf(a) || a.localeCompare(b));
     const period = state.report && state.report.period ? state.report.period.label : '';
     // Real work counts only to the last timesheet day, so the caption says so.
     const upto = state.report && typeof countedTo === 'function' ? countedTo(state.report) : null;
@@ -356,18 +359,20 @@
     const body = el('div', { class: 'pf' },
       el('div', { class: 'pf-hero', style: `--pc:${p.color}` },
         el('div', { class: 'pf-face' },
-          ring(e.utilisation, tone.utilisation(e.utilisation), 96),
+          ring(e.utilisation, tone.utilisation(e.utilisation, name), 96),
           el('span', { class: 'pc-avatar pc-avatar-lg' }, p.initials)),
         el('div', { class: 'pf-who' },
           el('h3', {}, name),
           el('div', { class: 'muted' }, [p.grade, p.team].filter(Boolean).join(' · ')),
+          p.skills.length ? el('div', { class: 'opt-skills' },
+            ...p.skills.map((k) => el('span', { class: 'opt-skill' }, k))) : null,
           signal ? el('span', { class: `pill pill-${SIGNAL_TONE[signal.key] || 'info'}` }, signal.label) : null),
         el('div', { class: `pf-score v-${tone.score(p.score) || 'none'}` },
           el('b', {}, p.score === undefined || p.score === null ? '—' : num(p.score, 1)),
           el('span', {}, p.rank ? `score · ${p.rank} of ${p.of} (${p.among})` : 'score'))),
       el('div', { class: 'pf-tiles' },
         tile('Efficiency', fmt.ratio(e.cpi), tone.cpi(e.cpi)),
-        tile('Busy on real work', pct(e.utilisation), tone.utilisation(e.utilisation)),
+        tile('Busy on real work', pct(e.utilisation), tone.utilisation(e.utilisation, name)),
         tile('Plan kept', pct(e.plan_adherence), tone.target(e.plan_adherence)),
         tile('Booked', `${num(e.actual_mm, 1)} MM`, ''),
         tile('Earned', `${num(e.earned_mm, 1)} MM`, tone.amount(e.profit_mm)),

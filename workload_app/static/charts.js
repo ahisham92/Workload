@@ -329,7 +329,8 @@ function monthForecast(months, { title, note, wellLabel = '85% busy' } = {}) {
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
   // Whole people on the axis: the top is the next multiple of four.
-  const top = Math.max(1, ...months.flatMap((m) => [m.needed || 0, m.have || 0]));
+  const top = Math.max(1, ...months.flatMap((m) => [(m.needed || 0) + (m.maybe || 0), m.have || 0]));
+  const anyMaybe = months.some((m) => (m.maybe || 0) > 0.004);
   const peak = top <= 40 ? Math.max(4, Math.ceil((top * 1.08) / 4) * 4) : niceMax(top);
   const y = (v) => plotH - ((v || 0) / peak) * plotH;
   const { svg, plot } = axisFrame(width, height, padLeft, padTop, plotW, plotH, peak);
@@ -348,8 +349,22 @@ function monthForecast(months, { title, note, wellLabel = '85% busy' } = {}) {
     });
     hoverable(bar, m.tip);
     plot.append(bar);
-    plot.append(svgEl('text', { x: mid(i), y: (m.pending ? plotH - 6 : top) - 6, 'text-anchor': 'middle',
-      class: `mf-value${over ? ' is-over' : ''}${m.pending ? ' is-pending' : ''}` }, m.pending ? 'none yet' : tick(m.needed || 0)));
+    // Possible jobs, weighted by their chance, sit on top in a lighter part.
+    let labelY = m.pending ? plotH - 6 : top;
+    if ((m.maybe || 0) > 0.004) {
+      const base = m.pending ? plotH - 6 : top;
+      const upper = y((m.pending ? 0 : (m.needed || 0)) + m.maybe) - (m.pending ? 6 : 0);
+      const part = svgEl('rect', {
+        x: mid(i) - barW / 2, y: upper, width: barW, height: Math.max(1, base - upper), rx: 4,
+        class: 'bar mf-maybe',
+      });
+      hoverable(part, m.tip);
+      plot.append(part);
+      labelY = upper;
+    }
+    plot.append(svgEl('text', { x: mid(i), y: labelY - 6, 'text-anchor': 'middle',
+      class: `mf-value${over ? ' is-over' : ''}${m.pending && !m.maybe ? ' is-pending' : ''}` },
+      m.pending && !m.maybe ? 'none yet' : (m.maybe > 0.004 ? `${(m.needed || 0) > 0.004 ? tick(m.needed) : ''}+${tick(m.maybe)}` : tick(m.needed || 0))));
     plot.append(svgEl('text', { x: mid(i), y: plotH + 19, 'text-anchor': 'middle', class: 'axis-label' }, m.label));
   });
   const line = (key, cls) => {
@@ -364,6 +379,7 @@ function monthForecast(months, { title, note, wellLabel = '85% busy' } = {}) {
   svg.append(plot);
   const box = htmlNode('div', 'legend',
     legendItem('people needed', 'swatch mf-sw-needed'),
+    ...(anyMaybe ? [legendItem('possible jobs, by their chance', 'swatch mf-sw-maybe')] : []),
     legendItem('people we have', 'swatch swatch-line mf-sw-have'),
     legendItem(`${wellLabel}: a well-used team`, 'swatch swatch-line mf-sw-well'));
   return figure(title, note, htmlNode('div', 'chart-scroll', svg), box);

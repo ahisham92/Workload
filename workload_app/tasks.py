@@ -76,6 +76,12 @@ class Task:
             return 0.0
         return self.required_hours / max(1, len(self.assignees))
 
+    def left_share(self) -> float:
+        """The part of the hours not booked on it yet, 0 to 1."""
+        if not self.required_hours or not self.actual_hours:
+            return 1.0
+        return max(0.0, 1.0 - float(self.actual_hours) / float(self.required_hours))
+
     def hours_for(self, name: str) -> float:
         """What this task costs ``name``: their share of it."""
         if not self.required_hours or name not in self.assignees:
@@ -927,7 +933,7 @@ def load(tasks: Sequence[Task], engineers: Sequence[str],
                 entry["undated_hours"] += share
                 entry["undated_tasks"] += 1
             elif task.due < today:
-                entry["overdue_hours"] += share
+                entry["overdue_hours"] += share * task.left_share()
                 entry["overdue_tasks"] += 1
             elif task.due <= end:
                 entry["hours"] += share

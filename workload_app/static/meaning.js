@@ -16,12 +16,12 @@ const MEANINGS = {
     title: 'Busy on real work',
     what: 'How much of the time someone was there to work went on projects and proposals.',
     how: 'Hours on projects and proposals divided by the hours they were there to work: a full timesheet for the working days so far, less their leave and holidays. Hours on general and department codes are the gap. It counts up to today, or up to the last day the timesheets reach if they stop earlier, never the whole year. Days with nothing on the timesheet are shown apart, as days not filled in yet.',
-    good: '85% to 105% is about right. Over 105% is overtime: too much on their plate. 70% to 85% is light: they have room for more. Under 70%: they are spending their days on general and department codes, so find them work.',
+    good: '85% to 105% is about right. Over 105% is overtime: too much on their plate. 70% to 85% is light: they have room for more. Under 70%: they are spending their days on general and department codes, so find them work. A grade can have its own band, set on Team › Scoring rules (a manager\'s is often lower); each person is coloured by theirs.',
   },
   bands: {
     title: 'The colours',
     what: 'How busy each person was on real work, as a colour.',
-    how: 'Green (on plan) is 85% to 105% of the hours they were there to work. Amber (light) is 70% to 85%. Red is under 70% or over 105%.',
+    how: 'Green (on plan) is 85% to 105% of the hours they were there to work, or the band set for their grade on Team › Scoring rules. Amber (light) is 70% to 85%. Red is under 70% or over 105%.',
     good: 'Green for everyone. Red over 105%: take work off them. Red under 70%: give them work.',
   },
   not_filled: {

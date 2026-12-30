@@ -121,6 +121,85 @@ def month_of(date: Optional[_dt.date]) -> Optional[str]:
 # the establishment
 # --------------------------------------------------------------------------
 
+#: How many skills one person can carry, and how long one may be.
+MAX_SKILLS = 12
+MAX_SKILL_LENGTH = 40
+
+
+def split_skills(value: Any) -> List[str]:
+    """Skills as a list, from the comma separated text they are kept as (or a
+    list): trimmed, first capital kept as typed, no repeats (any case)."""
+    if value in (None, ""):
+        return []
+    parts = value if isinstance(value, (list, tuple)) else str(value).split(",")
+    out: List[str] = []
+    seen = set()
+    for part in parts:
+        text = " ".join(str(part).replace(",", " ").split())[:MAX_SKILL_LENGTH]
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            out.append(text)
+    return out[:MAX_SKILLS]
+
+
+#: "Busy on real work" is right between these, unless a grade has its own.
+TARGET_LOW, TARGET_HIGH = 0.85, 1.05
+TARGETS_KEY = "grade_targets"
+
+
+def targets(store) -> Dict[str, Dict[str, Any]]:
+    """Each grade's right band for "Busy on real work", as fractions, and
+    whether it was set or is the usual 85% to 105%."""
+    try:
+        saved = json.loads(store.setting(TARGETS_KEY) or "{}")
+    except (TypeError, ValueError):
+        saved = {}
+    out = {}
+    for key, _label in GRADES:
+        band = saved.get(key) if isinstance(saved, dict) else None
+        if (isinstance(band, (list, tuple)) and len(band) == 2
+                and all(isinstance(v, (int, float)) for v in band)):
+            out[key] = {"low": float(band[0]), "high": float(band[1]), "set": True}
+        else:
+            out[key] = {"low": TARGET_LOW, "high": TARGET_HIGH, "set": False}
+    return out
+
+
+def save_targets(store, body: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Set (or clear, with nothing typed) each grade's band, typed in %."""
+    try:
+        saved = json.loads(store.setting(TARGETS_KEY) or "{}")
+    except (TypeError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    errors = []
+    for key, band in dict(body or {}).items():
+        if key not in GRADE_KEYS:
+            errors.append(f"{key!r} is not a grade.")
+            continue
+        if band in (None, "", []) or (isinstance(band, dict) and
+                                      band.get("low") in (None, "")
+                                      and band.get("high") in (None, "")):
+            saved.pop(key, None)
+            continue
+        try:
+            low = float(band["low"]) / 100.0
+            high = float(band["high"]) / 100.0
+        except (TypeError, ValueError, KeyError):
+            errors.append(f"{grade_label(key)}: give both ends as numbers.")
+            continue
+        if not (0 <= low < high <= 2):
+            errors.append(f"{grade_label(key)}: the lower end must be under the "
+                          "upper end, both between 0% and 200%.")
+            continue
+        saved[key] = [round(low, 4), round(high, 4)]
+    if errors:
+        raise PeopleError(" ".join(errors))
+    store.set_setting(TARGETS_KEY, json.dumps(saved, sort_keys=True) if saved else None)
+    return targets(store)
+
+
 def roster(store, *, known: Iterable[str] = ()) -> Dict[str, Any]:
     """Everyone this unit knows about, whether or not they have booked time.
 
@@ -143,9 +222,11 @@ def roster(store, *, known: Iterable[str] = ()) -> Dict[str, Any]:
             "grade": person.get("grade") or DEFAULT_GRADE,
             "grade_label": grade_label(person.get("grade") or DEFAULT_GRADE),
             "team_name": team["name"] if team else "",
+            "skills": split_skills(person.get("skills")),
             "on_the_establishment": person["created_at"] is not None,
         })
-    return {"people": people, "teams": list(teams.values()), "grades": GRADES}
+    return {"people": people, "teams": list(teams.values()), "grades": GRADES,
+            "targets": targets(store)}
 
 
 # --------------------------------------------------------------------------

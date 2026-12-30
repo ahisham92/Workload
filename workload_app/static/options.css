@@ -1,0 +1,73 @@
+/* Selecao+ — options.css: the quick fixes of options.js. */
+
+/* The pop-up by a button (a sheet from the bottom on a phone). */
+.opt-scrim { position: fixed; inset: 0; z-index: 86; background: rgba(10, 16, 28, .38); }
+.opt-pop {
+  position: fixed; z-index: 87; width: min(420px, calc(100vw - 16px)); max-height: min(80vh, 620px);
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 14px; border: 1px solid var(--hair, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  box-shadow: 0 2px 6px rgba(16, 24, 40, .08), 0 22px 48px -18px rgba(16, 24, 40, .45);
+  animation: opt-in .16s ease-out;
+}
+.opt-pop.is-sheet {
+  left: 8px; right: 8px; width: auto; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); top: auto;
+  max-height: 78vh; border-radius: 22px; animation: opt-up .22s ease-out;
+}
+.opt-pop-head { display: flex; align-items: flex-start; gap: 10px; justify-content: space-between; padding: 12px 14px 6px; }
+.opt-pop-head b { font-size: 15px; line-height: 1.35; }
+.opt-pop-body { overflow-y: auto; overscroll-behavior: contain; padding: 4px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.opt-label { margin: 2px 0 -4px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.opt-one { margin: 0; font-weight: 600; }
+.opt-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
+.opt-check { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent); cursor: pointer; line-height: 1.35; }
+.opt-check input { margin-top: 2px; flex: none; }
+.opt-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.opt-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 48px; text-align: left; }
+.opt-choice small { color: var(--muted); font-weight: 500; }
+.opt-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.opt-row input[type="text"], .opt-row input:not([type]) { flex: 1 1 140px; min-width: 0; }
+.opt-foot { border-top: 1px solid var(--border); padding-top: 10px; }
+@keyframes opt-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes opt-up { from { transform: translateY(24px); opacity: 0; } }
+
+/* Beside a late task and a check-in. */
+.opt-newdate { margin-left: 6px; }
+.opt-acts { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: middle; }
+
+/* Timesheet days not filled in. */
+.opt-gaps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.opt-gap { font-weight: 650; }
+
+/* Skills on the team cards and profiles. */
+.opt-skills { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; margin: 4px 0 2px; }
+.opt-skill { font-size: 11.5px; padding: 1px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--pc, var(--accent)) 14%, transparent); color: var(--text); }
+.pc.k-flash { animation: k-flash 2.4s ease-out; outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Right band per grade. */
+
+/* Possible jobs on People needed. */
+.mf-maybe { fill: color-mix(in srgb, var(--series-1) 30%, transparent); stroke: var(--series-1); stroke-dasharray: 3 2; }
+.swatch.mf-sw-maybe { background: color-mix(in srgb, var(--series-1) 30%, transparent); border: 1px dashed var(--series-1); }
+.opt-possible { margin: 10px 0; }
+.opt-possible summary { cursor: pointer; font-weight: 650; }
+.opt-possible .opt-possible-table input[type="text"] { min-width: 180px; width: 100%; }
+.opt-possible .opt-possible-table input[type="number"] { width: 96px; max-width: 96px; }
+.opt-possible .opt-possible-table td:first-child { width: 40%; }
+.opt-targets .table input[type="number"] { width: 96px; max-width: 96px; }
+
+@media (max-width: 700px) {
+  .opt-possible .table-wrap { overflow: visible; }
+  .opt-possible-table thead { display: none; }
+  .opt-possible-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding: 10px 8px;
+    border-bottom: 1px solid var(--border); }
+  .opt-possible-table td { padding: 0; border: 0; }
+  .opt-possible .opt-possible-table td:first-child { grid-column: 1 / -1; width: auto; }
+  .opt-possible-table td[data-label]::before { content: attr(data-label); display: block; font-size: 11.5px;
+    color: var(--muted); font-weight: 650; margin-bottom: 2px; }
+  .opt-possible .opt-possible-table input[type="number"] { width: 100%; max-width: none; }
+  .opt-acts { display: flex; margin: 6px 0 0; }
+  .opt-choice { min-height: 52px; }
+}

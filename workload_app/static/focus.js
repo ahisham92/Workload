@@ -170,6 +170,8 @@
         say: `${open.length} open task${open.length === 1 ? '' : 's'}: ${bits.join(', ')}.`,
         tone: late.length || stuck.length ? 'bad' : 'ok',
         next: first ? `First: ${first.name} (${(first.assignees || []).join(', ') || 'nobody yet'}), due ${dayFirst(first.due)}.` : 'Nothing is late or stuck.',
+        act: late.length && window.options
+          ? ['Move the late ones', (event) => window.options.moveLate(event.currentTarget)] : null,
       };
     },
 
@@ -388,7 +390,8 @@
         make('p', { class: 'answer-say' }, answer.say),
         answer.next ? make('p', { class: 'answer-next' }, answer.next) : null),
       answer.act ? make('button', { type: 'button', class: 'btn btn-sm answer-act',
-        onclick: () => (answer.act[1] === 'more' ? openMore(view) : goTo(answer.act[1])) }, answer.act[0]) : null);
+        onclick: (event) => (typeof answer.act[1] === 'function' ? answer.act[1](event)
+          : answer.act[1] === 'more' ? openMore(view) : goTo(answer.act[1])) }, answer.act[0]) : null);
     fresh.dataset.sign = sign;
     if (card) card.replaceWith(fresh);
     else if (head) head.after(fresh);

@@ -50,8 +50,9 @@ def task_hours_on(task: task_sheet.Task, day: _dt.date, today: _dt.date,
         # preparation onto today would book people for days at once.
         return 0.0
     if task.due < today:                       # overdue: it is today's
-        # (or the next working day's, when today is a weekend or a holiday)
-        return each if day == _first_working(today, config) else 0.0
+        # (or the next working day's, when today is a weekend or a holiday).
+        # Only what is left of it: hours already booked on it are done.
+        return each * task.left_share() if day == _first_working(today, config) else 0.0
     first = min(max(task.start or today, today), task.due)
     days = (task_sheet.working_days(first, task.due, config)
             or [_first_working(first, config)])

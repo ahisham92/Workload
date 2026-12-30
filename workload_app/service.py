@@ -915,8 +915,23 @@ class WorkloadService:
                 fields["capacity_hours"] = hours
             if "active" in body:
                 fields["active"] = 1 if body["active"] else 0
+            if "skills" in body:
+                fields["skills"] = ", ".join(people_module.split_skills(body["skills"]))
             self.store.save_person(person, **fields)
             return {"person": person, "changed": sorted(fields)}
+
+    def save_grade_targets(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Each grade's right band for "Busy on real work", typed in %."""
+        with self._lock:
+            return {"targets": people_module.save_targets(self.store, body or {})}
+
+    def save_possible_jobs(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """The jobs that may come, each with its chance of winning."""
+        with self._lock:
+            wb = self.workbook
+            jobs = needs_module.clean_possible((body or {}).get("jobs"))
+            wb.mark_setting("possible_jobs", json.dumps(jobs))
+            return {"jobs": jobs}
 
     def move_people(self, body: Dict[str, Any]) -> Dict[str, Any]:
         """Several people into one team at once, which is how it is really done."""
@@ -1406,9 +1421,17 @@ class WorkloadService:
                 submitting=self._submitting(wb),
                 prep=prep)
             # The same work, month by month, for the chart (Ahmed, 2026-10-12).
+            possible = needs_module.read_possible(wb._setting("possible_jobs"))
             data["by_month"] = needs_module.monthly(
                 prep=prep, roster=inputs["roster"], config=inputs["config"],
-                today=_today(), management=inputs["management"].taken_a_day())
+                today=_today(), management=inputs["management"].taken_a_day(),
+                possible=possible)
+            data["possible"] = possible
+            data["proposals"] = [
+                {"number": p.number, "name": p.name,
+                 "budget_mm": getattr(p, "budget_mm", None)}
+                for p in wb.projects()
+                if str(getattr(p, "status", "")).strip().lower() == "proposal"]
             data["submissions"] = self._prep_list(wb, inputs)
             data["drawings"] = {k: drawn[k] for k in
                                 ("known", "total", "done", "left", "progress",
@@ -2856,6 +2879,45 @@ class WorkloadService:
             task = self.workbook.save_task(body, task_id=task_id)
             self._follow_slot(task)
             return {"task": task, "save": self._commit()}
+
+    def move_tasks(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Give several tasks a new due date at once (late ones, mostly), or
+        mark them done. Nothing else on them changes."""
+        body = body or {}
+        raw = body.get("ids") or []
+        if not isinstance(raw, list) or not raw:
+            raise ValidationError(["Choose at least one task."])
+        try:
+            ids = {int(i) for i in raw}
+        except (TypeError, ValueError):
+            raise ValidationError(["A task could not be identified."])
+        done = bool(body.get("done"))
+        due = None
+        if not done:
+            due = task_sheet._parse_date(body.get("due"))
+            if due is None:
+                raise ValidationError(["Choose the new date."])
+            if due < _today():
+                raise ValidationError(["The new date is already past. Choose today or later."])
+        with self._lock:
+            wb = self.workbook
+            moved = []
+            for task in wb.task_records():
+                if task.id not in ids or task.done:
+                    continue
+                data = task.to_dict()
+                if done:
+                    data["status"] = cfg.TASK_DONE_STATUS
+                else:
+                    data["due"] = due.isoformat()
+                    if task.start and task.start > due:
+                        data["start"] = due.isoformat()
+                saved = wb.save_task(data, task_id=task.id)
+                self._follow_slot(saved)
+                moved.append(saved["id"])
+            if not moved:
+                raise ValidationError(["Those tasks are done or no longer there."])
+            return {"moved": moved, "save": self._commit()}
 
     def _follow_slot(self, task: Dict[str, Any]) -> None:
         """A request's booked time goes with it: handed to somebody else, it

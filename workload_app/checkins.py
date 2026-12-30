@@ -392,26 +392,26 @@ def checkpoints(name: str, *, tasks: Sequence[task_sheet.Task], today: _dt.date,
         label = _task_label(task)
         if task.status == "Blocked":
             out.append(_point("now", "blocked", f"{label} is blocked. What do they need "
-                              f"to get it moving?", task_id=task.id))
+                              f"to get it moving?", task_id=task.id, task_name=label))
         elif task.due and task.due < today:
             late = len(task_sheet.working_days(task.due + _dt.timedelta(days=1), today, config))
             out.append(_point("now", "overdue",
                               f"{label} was due {_short(task.due)}"
                               f"{f', {late} working day(s) ago' if late else ''}. "
-                              f"When will it be done?", task_id=task.id))
+                              f"When will it be done?", task_id=task.id, task_name=label))
         elif task.due and task.due <= soon_end:
             started = task.status != task_sheet.cfg.TASK_STATUSES[0]
             text = (f"{label} is due {_short(task.due)}. Is it on track?" if started else
                     f"{label} is due {_short(task.due)} and has not started. Can it "
                     f"still make it?")
             out.append(_point("soon" if started else "now", "due", text,
-                              task_id=task.id))
+                              task_id=task.id, task_name=label))
         if (task.required_hours and task.actual_hours
                 and task.actual_hours > task.required_hours * 1.05):
             out.append(_point("soon", "over_hours",
                               f"{label} has taken {_hours(task.actual_hours)} of the "
                               f"{_hours(task.required_hours)} it was given. How much is "
-                              f"left?", task_id=task.id))
+                              f"left?", task_id=task.id, task_name=label))
 
     why = "; ".join(load["reasons"])
     no_break = bool(load["days_since_break"]

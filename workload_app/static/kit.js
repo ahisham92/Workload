@@ -361,6 +361,32 @@
           },
         });
       }
+      // Who knows what: each skill typed on Team, Edit ("Good at").
+      const skills = new Map();
+      for (const person of (typeof state !== 'undefined' && state.people) || []) {
+        for (const skill of person.skills || []) {
+          const key = skill.toLowerCase();
+          if (!skills.has(key)) skills.set(key, { skill, names: [] });
+          skills.get(key).names.push(person.name);
+        }
+      }
+      for (const { skill, names } of skills.values()) {
+        items.push({
+          group: 'Who knows', title: skill, sub: names.join(', '), icon: ICON.person,
+          go: () => {
+            window.switchView('team');
+            setTimeout(() => {
+              for (const name of names) {
+                const card = [...document.querySelectorAll('#view-team .pc')]
+                  .find((c) => (c.getAttribute('aria-label') || '').startsWith(`${name}:`));
+                if (card) { card.classList.add('k-flash'); setTimeout(() => card.classList.remove('k-flash'), 2400); }
+              }
+              const first = document.querySelector('#view-team .pc.k-flash');
+              if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            }, 350);
+          },
+        });
+      }
     } catch (_) { /* no unit open yet */ }
     return items;
   }
@@ -369,7 +395,7 @@
   function openFinder() {
     if (finder) return;
     const scrim = h('div', { class: 'k-find-scrim' });
-    const input = h('input', { type: 'search', placeholder: 'Find a tab, project or person', 'aria-label': 'Find', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+    const input = h('input', { type: 'search', placeholder: 'Find a tab, project, person or skill', 'aria-label': 'Find', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
     const list = h('div', { class: 'k-find-list', role: 'listbox', id: 'k-find-list', 'aria-label': 'What was found' });
     input.setAttribute('aria-controls', 'k-find-list');
     const box = h('div', { class: 'k-find', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Find' },

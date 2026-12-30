@@ -154,7 +154,9 @@
       const lanes = [];
       const bars = mine.map((t) => {
         const s = Math.max(day(t.start || t.due), startAt);
-        const e = Math.max(day(t.due) + DAY, s + DAY);
+        // A late task is still owed: its bar runs on to today, not stopping
+        // at a due date that may be off the left edge.
+        const e = Math.max(day(t.due) + DAY, s + DAY, day(t.due) < today ? today + DAY : 0);
         let lane = lanes.findIndex((end) => end <= s);
         if (lane < 0) { lane = lanes.length; lanes.push(e); } else lanes[lane] = e;
         const overdue = day(t.due) < today;
@@ -167,7 +169,7 @@
             + `--p:${(clamp(t.progress || 0, 0, 1) * 100).toFixed(0)}%`,
           title: `${t.name}\n${t.project_number || 'No project'} ${projectName.get(t.project_number) || ''}\n`
             + `${t.status} · due ${fmt.date(t.due)}${overdue ? ' (overdue)' : ''} · ${fmt.hours(hours)} h`,
-        }, el('span', { class: 'tl-text' }, t.name));
+        }, el('span', { class: 'tl-text' }, overdue ? `${t.name} (late since ${fmt.date(t.due)})` : t.name));
       });
       return el('div', { class: 'tl-row' },
         el('div', { class: 'tl-who' },
