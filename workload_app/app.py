@@ -37,7 +37,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import (accounts as accounts_module, bringin, budgets, busy_calendar,
+from . import (accounts as accounts_module, bringin, problems as problems_module, budgets, busy_calendar,
                export as export_module, holidays as holidays_module, management,
                member as member_view, nightly, notify, storage, webpush,
                weekly as weekly_module)
@@ -239,6 +239,10 @@ class WorkloadApp:
         self.data_dir = Path(data_dir) if data_dir else accounts_module.data_dir()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.accounts = Accounts(self.data_dir / "accounts.db")
+        #: What people say needs fixing or could be better, site-wide.
+        self.problems = problems_module.Problems(self.accounts)
+        #: (user id, message): notifications about reports still to be sent.
+        self._to_push: List[Tuple[int, Dict[str, Any]]] = []
         self.autosave = autosave
         #: user id -> their open unit, most recently used last.
         self._services: "OrderedDict[int, WorkloadService]" = OrderedDict()
@@ -1327,9 +1331,12 @@ class WorkloadApp:
         """Tell the phones about the changes waiting to be told."""
         now = time.monotonic()
         with self._services_lock:
+            pushes, self._to_push = self._to_push, []
             due = {u: o for u, (o, at) in self._to_tell.items() if now - at >= older_than}
             for unit_id in due:
                 self._to_tell.pop(unit_id, None)
+        for user_id, message in pushes:
+            self._send_push(user_id, message)
         for unit_id, owner_id in due.items():
             try:
                 notify.run(self, user_ids=notify.people_of_unit(self, owner_id, unit_id),
@@ -1738,6 +1745,116 @@ class WorkloadApp:
         return notify.run(self, user_ids=[ctx.user["id"]])
 
     # ------------------------------------------------------------------
+    # problems and ideas: anybody sends one, the site's administrator reads
+    # them all and answers (see problems.py)
+    # ------------------------------------------------------------------
+
+    def _problem_reader(self, ctx: Context) -> bool:
+        return self._holiday_admin(ctx)
+
+    def _problem_for(self, ctx: Context, report_id: Any) -> Tuple[int, bool]:
+        """The report's id, and whether this person reads it as its
+        administrator. Anybody else may only see their own."""
+        report_id = _int(report_id)
+        reader = self._problem_reader(ctx)
+        try:
+            owner = self.problems.owner_of(report_id)
+        except LookupError:
+            raise ApiError(HTTPStatus.NOT_FOUND, "There is no such report.")
+        if not reader and owner != ctx.user["id"]:
+            raise ApiError(HTTPStatus.NOT_FOUND, "There is no such report.")
+        return report_id, reader
+
+    def problems_list(self, ctx: Context, query, body) -> Dict[str, Any]:
+        reader = self._problem_reader(ctx)
+        mine = self.problems.mine(ctx.user["id"])
+        out: Dict[str, Any] = {
+            "mine": mine, "can_read_all": reader,
+            "unread_answers": sum(1 for r in mine if r["sender_unread"]),
+            **problems_module.choices(),
+        }
+        if reader:
+            self.problems.note_reader(ctx.user["id"])
+            everyone = self.problems.everyone()
+            out["all"] = everyone
+            out["counts"] = problems_module.counts(everyone)
+            out["unread_reports"] = sum(1 for r in everyone if r["reader_unread"])
+        if _flag(query, "seen"):
+            self.problems.seen_by_sender(ctx.user["id"])
+        return out
+
+    def problem_send(self, ctx: Context, query, body) -> Dict[str, Any]:
+        unit = (ctx.service.unit or {}).get("name", "") if ctx.service else ""
+        report = self.problems.send(ctx.user, body, unit_name=unit
+                                    or str((body.get("details") or {}).get("unit") or ""))
+        who = report["reporter"] or "Somebody"
+        for reader in self.problems.readers():
+            if reader != ctx.user["id"]:
+                self._push_later(reader, {
+                    "key": f"problem:{report['id']}",
+                    "title": f"{report['kind_label']}: {report['impact_label'].lower()}",
+                    "body": f"{who}: {report['what'][:140]}",
+                    "url": "./#problems"})
+        return {"report": report}
+
+    def problem_detail(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
+        report_id, reader = self._problem_for(ctx, report_id)
+        if reader:
+            self.problems.seen_by_reader(report_id)
+        return {"report": self.problems.get(report_id), "can_read_all": reader}
+
+    def problem_note(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
+        report_id, reader = self._problem_for(ctx, report_id)
+        mine = self.problems.owner_of(report_id) == ctx.user["id"]
+        report = self.problems.add_note(report_id, ctx.user, body.get("text"),
+                                        by_reader=reader and not mine)
+        if reader and not mine:
+            self._tell_sender(report)
+        return {"report": report}
+
+    def problem_status(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
+        report_id, reader = self._problem_for(ctx, report_id)
+        if not reader:
+            raise ApiError(HTTPStatus.FORBIDDEN,
+                           "Only the site's administrator says where a report stands.")
+        report = self.problems.set_status(report_id, ctx.user, body.get("status"),
+                                          body.get("note"))
+        if report["user_id"] != ctx.user["id"]:
+            self._tell_sender(report)
+        return {"report": report}
+
+    def _tell_sender(self, report: Dict[str, Any]) -> None:
+        if report.get("user_id"):
+            last = (report.get("notes") or [{}])[-1]
+            self._push_later(report["user_id"], {
+                "key": f"problem:{report['id']}:{last.get('id', 0)}",
+                "title": f"Your report: {report['status_label']}",
+                "body": (last.get("text") or report["status_means"])[:160],
+                "url": "./#problems"})
+
+    def _push_later(self, user_id: int, message: Dict[str, Any]) -> None:
+        """A notification about a report, sent the way the others are: never
+        while the person who caused it waits."""
+        if not self.accounts.has_push_devices([user_id]):
+            return
+        if not self.tell_in_background:
+            self._send_push(user_id, message)
+        elif self.tell_after_response:
+            with self._services_lock:
+                self._to_push.append((user_id, message))
+        else:
+            threading.Thread(target=self._send_push, args=(user_id, message),
+                             daemon=True).start()
+
+    def _send_push(self, user_id: int, message: Dict[str, Any]) -> None:
+        try:
+            for fresh in self.accounts.new_push_messages(user_id, "", [message]):
+                notify.deliver(self.accounts, notify.keys_for(self.data_dir), user_id,
+                               {**fresh, "tag": "selecao-problem"})
+        except Exception:                  # pragma: no cover - best effort
+            traceback.print_exc()
+
+    # ------------------------------------------------------------------
     # official holidays: one list for the site, kept by its administrator
     # ------------------------------------------------------------------
 
@@ -2005,6 +2122,11 @@ class WorkloadApp:
             ("GET", "/api/holidays", s("holidays"), "manager"),
             ("PUT", "/api/holidays", s("save_holidays", body=True), "manager"),
             ("POST", "/api/absences", s("add_absence", body=True), "manager"),
+            ("GET", "/api/problems", self.problems_list, "user"),
+            ("POST", "/api/problems", self.problem_send, "user"),
+            ("GET", "/api/problems/{}", self.problem_detail, "user"),
+            ("POST", "/api/problems/{}/notes", self.problem_note, "user"),
+            ("PUT", "/api/problems/{}", self.problem_status, "user"),
             ("GET", "/api/official-holidays", self.official_holidays, "user"),
             ("POST", "/api/official-holidays", self.set_official_holiday, "user"),
             ("POST", "/api/official-holidays/{}/{}/undo",
