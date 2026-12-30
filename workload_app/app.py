@@ -1771,6 +1771,7 @@ class WorkloadApp:
         out: Dict[str, Any] = {
             "mine": mine, "can_read_all": reader,
             "unread_answers": sum(1 for r in mine if r["sender_unread"]),
+            "known": self.problems.known(ctx.user["id"]),
             **problems_module.choices(),
         }
         if reader:
@@ -1795,33 +1796,96 @@ class WorkloadApp:
                     "title": f"{report['kind_label']}: {report['impact_label'].lower()}",
                     "body": f"{who}: {report['what'][:140]}",
                     "url": "./#problems"})
-        return {"report": report}
+        return {"report": self.problems.get(report["id"], reader=self._problem_reader(ctx))}
 
     def problem_detail(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
         report_id, reader = self._problem_for(ctx, report_id)
         if reader:
             self.problems.seen_by_reader(report_id)
-        return {"report": self.problems.get(report_id), "can_read_all": reader}
+        return {"report": self.problems.get(report_id, reader=reader), "can_read_all": reader}
 
     def problem_note(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
         report_id, reader = self._problem_for(ctx, report_id)
         mine = self.problems.owner_of(report_id) == ctx.user["id"]
+        private = bool(body.get("private")) and reader
         report = self.problems.add_note(report_id, ctx.user, body.get("text"),
-                                        by_reader=reader and not mine)
-        if reader and not mine:
+                                        by_reader=reader and (not mine or private),
+                                        private=private)
+        if reader and not mine and not private:
             self._tell_sender(report)
-        return {"report": report}
+        elif not reader or mine:
+            self._tell_readers(report, "More about")
+        return {"report": self.problems.get(report_id, reader=reader)}
 
     def problem_status(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
         report_id, reader = self._problem_for(ctx, report_id)
         if not reader:
             raise ApiError(HTTPStatus.FORBIDDEN,
                            "Only the site's administrator says where a report stands.")
-        report = self.problems.set_status(report_id, ctx.user, body.get("status"),
-                                          body.get("note"))
-        if report["user_id"] != ctx.user["id"]:
+        if "priority" in body or "public" in body:
+            self.problems.set_flags(report_id, priority=body.get("priority"),
+                                    public=body.get("public"))
+        report = None
+        if body.get("same_as") not in (None, ""):
+            report = self.problems.same_as(report_id, ctx.user, body.get("same_as"))
+        elif body.get("status"):
+            before = self.problems.get(report_id)
+            report = self.problems.set_status(report_id, ctx.user, body.get("status"),
+                                              body.get("note"))
+            if len(report["notes"]) == len(before["notes"]):
+                report = None                       # nothing new to tell
+        if report is not None and report["user_id"] != ctx.user["id"]:
             self._tell_sender(report)
-        return {"report": report}
+        return {"report": self.problems.get(report_id)}
+
+    def _own_problem(self, ctx: Context, report_id: Any) -> int:
+        report_id, _reader = self._problem_for(ctx, report_id)
+        if self.problems.owner_of(report_id) != ctx.user["id"]:
+            raise ApiError(HTTPStatus.FORBIDDEN, "Only whoever sent it can do that.")
+        return report_id
+
+    def problem_change(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
+        report_id = self._own_problem(ctx, report_id)
+        return {"report": self.problems.get(
+            self.problems.change(report_id, ctx.user, body)["id"],
+            reader=self._problem_reader(ctx))}
+
+    def problem_take_back(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
+        report_id = self._own_problem(ctx, report_id)
+        self.problems.take_back(report_id, ctx.user)
+        return {"report": self.problems.get(report_id, reader=self._problem_reader(ctx))}
+
+    def problem_verdict(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
+        report_id = self._own_problem(ctx, report_id)
+        report = self.problems.verdict(report_id, ctx.user, body.get("verdict"),
+                                       body.get("note"))
+        if report["verdict"] == "still":
+            self._tell_readers(report, "Still wrong")
+        return {"report": self.problems.get(report_id, reader=self._problem_reader(ctx))}
+
+    def problem_me_too(self, ctx: Context, query, body, report_id) -> Dict[str, Any]:
+        try:
+            return self.problems.me_too(_int(report_id), ctx.user["id"])
+        except LookupError:
+            raise ApiError(HTTPStatus.NOT_FOUND, "There is no such report.")
+
+    def problems_download(self, ctx: Context, query, body) -> Dict[str, Any]:
+        if not self._problem_reader(ctx):
+            raise ApiError(HTTPStatus.FORBIDDEN, "Only the site's administrator reads every report.")
+        data = self.problems.as_csv()
+        return {"filename": f"Selecao+ problems and ideas {service_today().isoformat()}.csv",
+                "size_bytes": len(data),
+                "content_base64": base64.b64encode(data).decode("ascii")}
+
+    def _tell_readers(self, report: Dict[str, Any], what: str) -> None:
+        last = (report.get("notes") or [{}])[-1]
+        for reader in self.problems.readers():
+            if reader != report.get("user_id"):
+                self._push_later(reader, {
+                    "key": f"problem:{report['id']}:r{last.get('id', 0)}",
+                    "title": f"{what}: report {report['id']}",
+                    "body": f"{report['reporter'] or 'Somebody'}: {(last.get('text') or report['what'])[:140]}",
+                    "url": "./#problems"})
 
     def _tell_sender(self, report: Dict[str, Any]) -> None:
         if report.get("user_id"):
@@ -2124,7 +2188,12 @@ class WorkloadApp:
             ("POST", "/api/absences", s("add_absence", body=True), "manager"),
             ("GET", "/api/problems", self.problems_list, "user"),
             ("POST", "/api/problems", self.problem_send, "user"),
+            ("GET", "/api/problems/download", self.problems_download, "user"),
             ("GET", "/api/problems/{}", self.problem_detail, "user"),
+            ("PUT", "/api/problems/{}/mine", self.problem_change, "user"),
+            ("POST", "/api/problems/{}/take-back", self.problem_take_back, "user"),
+            ("POST", "/api/problems/{}/verdict", self.problem_verdict, "user"),
+            ("POST", "/api/problems/{}/me-too", self.problem_me_too, "user"),
             ("POST", "/api/problems/{}/notes", self.problem_note, "user"),
             ("PUT", "/api/problems/{}", self.problem_status, "user"),
             ("GET", "/api/official-holidays", self.official_holidays, "user"),
