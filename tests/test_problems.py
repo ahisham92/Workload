@@ -76,7 +76,7 @@ class TestSending:
         status, out = send(picture=PNG)
         assert status == 200 and out["report"]["has_picture"]
         status, detail = ask("GET", f"/api/problems/{out['report']['id']}", site=OTHER)
-        assert detail["report"]["picture"] == PNG
+        assert detail["report"]["pictures"] == [PNG]
         fake = "data:image/png;base64," + base64.b64encode(b"<script>").decode()
         status, out = send(picture=fake)
         assert status == 422
@@ -163,6 +163,110 @@ class TestAnswering:
         seen = {}
         wsgi.application(environ, lambda s, h: seen.setdefault("status", int(s.split()[0])))
         assert seen["status"] == 401
+
+
+class TestMoreOptions:
+    """Second pass (Ahmed 2026-12-30: "I see much options can be added")."""
+
+    def test_steps_and_up_to_three_pictures(self, app):
+        status, out = send(steps="1. Open Planner\n2. Add a meeting", pictures=[PNG, PNG, PNG])
+        assert status == 200, out
+        assert out["report"]["steps"].startswith("1. Open")
+        assert len(out["report"]["pictures"]) == 3
+        status, _ = send(pictures=[PNG] * 4)
+        assert status == 422
+
+    def test_the_sender_changes_it_while_new_then_not(self, app):
+        _, out = send()
+        rid = out["report"]["id"]
+        status, out = ask("PUT", f"/api/problems/{rid}/mine",
+                          {"what": "The plan does not open on Sundays.", "pictures": [PNG]}, site=OTHER)
+        assert status == 200 and out["report"]["what"].endswith("Sundays.")
+        assert out["report"]["pictures"] == [PNG]
+        status, _ = ask("PUT", f"/api/problems/{rid}/mine", {"what": "x y z"}, site=THIRD)
+        assert status == 404
+        ask("PUT", f"/api/problems/{rid}", {"status": "looking"}, site=ADMIN)
+        status, _ = ask("PUT", f"/api/problems/{rid}/mine", {"what": "Again"}, site=OTHER)
+        assert status == 422
+
+    def test_take_back_keeps_it(self, app):
+        _, out = send()
+        rid = out["report"]["id"]
+        status, out = ask("POST", f"/api/problems/{rid}/take-back", {}, site=OTHER)
+        assert status == 200 and out["report"]["status"] == "withdrawn" and not out["report"]["open"]
+        _, view = ask("GET", "/api/problems", site=ADMIN)
+        assert view["all"][0]["status_label"] == "Taken back"
+
+    def test_works_now_or_still_wrong(self, app):
+        _, out = send()
+        rid = out["report"]["id"]
+        status, _ = ask("POST", f"/api/problems/{rid}/verdict", {"verdict": "works"}, site=OTHER)
+        assert status == 422                        # not done yet
+        ask("PUT", f"/api/problems/{rid}", {"status": "done", "note": "Fixed."}, site=ADMIN)
+        status, out = ask("POST", f"/api/problems/{rid}/verdict",
+                          {"verdict": "still", "note": "Same on my phone."}, site=OTHER)
+        assert status == 200 and out["report"]["status"] == "looking"
+        assert out["report"]["verdict_label"] == "Still wrong"
+        _, view = ask("GET", "/api/problems", site=ADMIN)
+        assert view["counts"]["still"] == 1
+
+    def test_known_problems_and_me_too(self, app):
+        _, out = send()
+        rid = out["report"]["id"]
+        status, _ = ask("POST", f"/api/problems/{rid}/me-too", {}, site=THIRD)
+        assert status == 404                        # not shown to everybody yet
+        ask("PUT", f"/api/problems/{rid}", {"public": True}, site=ADMIN)
+        _, view = ask("GET", "/api/problems", site=THIRD)
+        assert [k["id"] for k in view["known"]] == [rid]
+        assert "reporter" not in view["known"][0] and "user_id" not in view["known"][0]
+        status, out = ask("POST", f"/api/problems/{rid}/me-too", {}, site=THIRD)
+        assert status == 200 and out == {"id": rid, "me_too": 1, "voted": True}
+        status, out = ask("POST", f"/api/problems/{rid}/me-too", {}, site=THIRD)
+        assert out["me_too"] == 0 and out["voted"] is False
+        status, _ = ask("POST", f"/api/problems/{rid}/me-too", {}, site=OTHER)
+        assert status == 422                        # your own
+
+    def test_priority_same_as_and_private_notes(self, app):
+        _, first = send()
+        _, second = send(site=THIRD, what="Planner will not open after adding a meeting.")
+        a, b = first["report"]["id"], second["report"]["id"]
+        status, out = ask("PUT", f"/api/problems/{a}", {"priority": "high"}, site=ADMIN)
+        assert out["report"]["priority_label"] == "Do first"
+        status, out = ask("PUT", f"/api/problems/{b}", {"same_as": a}, site=ADMIN)
+        assert status == 200 and out["report"]["status"] == "same" and out["report"]["same_as"] == a
+        _, detail = ask("GET", f"/api/problems/{a}", site=ADMIN)
+        assert detail["report"]["me_too"] == 1      # the other sender counts there
+        ask("POST", f"/api/problems/{a}/notes", {"text": "Check the meeting code.", "private": True},
+            site=ADMIN)
+        _, detail = ask("GET", f"/api/problems/{a}", site=ADMIN)
+        assert detail["report"]["notes"][-1]["private"] is True
+        _, theirs = ask("GET", f"/api/problems/{a}", site=OTHER)
+        assert all(not n["private"] for n in theirs["report"]["notes"])
+        assert not any("meeting code" in n["text"] for n in theirs["report"]["notes"])
+        _, view = ask("GET", "/api/problems", site=OTHER)
+        assert view["unread_answers"] == 0          # a private note tells nobody
+
+    def test_download_for_excel(self, app):
+        send(what="Planner, with a comma and \u0639\u0631\u0628\u064a")
+        status, out = ask("GET", "/api/problems/download", site=ADMIN)
+        assert status == 200 and out["filename"].endswith(".csv")
+        text = base64.b64decode(out["content_base64"]).decode("utf-8")
+        assert text.startswith("\ufeffNumber,Sent,From")
+        assert "30/12/2026" in text or "/2026" in text
+        status, _ = ask("GET", "/api/problems/download", site=OTHER)
+        assert status == 403
+
+    def test_an_old_database_gains_the_new_columns(self, tmp_path):
+        import sqlite3
+        from workload_app.accounts import Accounts
+        from workload_app import problems as problems_module
+        accounts = Accounts(tmp_path / "accounts.db")
+        with sqlite3.connect(tmp_path / "accounts.db") as db:
+            db.executescript(problems_module.SCHEMA.split("CREATE TABLE IF NOT EXISTS problem_pictures")[0])
+            db.execute("INSERT INTO problem_reports (kind, impact, what, created_at, updated_at) "
+                       "VALUES ('wrong', 'small', 'old one', 'x', 'x')")
+        p = problems_module.Problems(accounts)
+        assert p.everyone()[0]["priority"] == "normal" and p.everyone()[0]["steps"] == ""
 
 
 class TestScreens:

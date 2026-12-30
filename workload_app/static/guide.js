@@ -60,6 +60,7 @@
         { title: 'A new meeting', do: 'Add it once with who goes; it comes off their time', where: 'Planner › Today', go: ['planner', 'today'] },
         { title: 'A holiday is announced', do: 'Holiday for everyone, in Days off, for this unit; the administrator adds it in Official holidays for every unit in the country', where: 'Planner › Today', go: ['planner', 'today'] },
         { title: 'Something is wrong or could be better', do: 'Tap Problem or idea at the top, or Report this on a red message; the answer comes back in My reports', where: 'Top bar' },
+        { title: 'Read and answer reports', do: 'Administrator: Problem or idea, Everyone\'s; set where it stands and how soon, answer, show to everybody, download for Excel', where: 'Top bar' },
         { title: 'Find anything fast', do: 'Tap the search button at the top (Ctrl K on a computer) and type a few letters of a tab, project or person', where: 'Top bar', go: ['overview'] },
         { title: 'Show only some rows', do: 'On a long table, tap the funnel in a heading and untick what to hide; the line above the table puts them back', where: 'Any long table', go: ['projects'] },
         { title: 'Type a sum in a number box', do: 'Any number box takes 6*7.5 or 40/5; it keeps the answer, and the arrow keys step it', where: 'Any number box', go: ['planner', 'today'] },
@@ -120,7 +121,8 @@
       ] },
       { lane: 'When something is wrong', note: 'any time', steps: [
         { title: 'Problem or idea', do: 'Tap it at the top, or Report this on a red message; say what happened', where: 'Top bar' },
-        { title: 'See the answer', do: 'My reports says where it stands; add a note there if more is asked', where: 'Top bar' },
+        { title: 'See the answer', do: 'My reports says where it stands; add a note there if more is asked; once Done, say Works now or Still wrong', where: 'Top bar' },
+        { title: 'Somebody sent it already?', do: 'Known lists the problems shown to everybody; tap Me too instead of sending it again', where: 'Top bar' },
       ] },
       { lane: 'End of the week', note: 'Thursday', steps: [
         { title: 'My week', do: 'Planned, done and booked; one tap on why anything slipped', where: 'My week', go: 'myweek' },
