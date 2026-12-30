@@ -264,11 +264,16 @@ function needsByMonth(needs) {
   const months = data.months.map((m) => ({
     label: fmt.month(m.month).replace(/ (\d{2})(\d{2})$/, ' ’$2'),
     needed: m.needed, have: m.have, well: m.well_used, pending: m.nothing_planned && !m.hours,
+    maybe: m.maybe_needed || 0,
     tip: `<b>${charts.escape(fmt.month(m.month))}</b><br>`
       + (m.nothing_planned && !m.hours ? 'No submission planned this far ahead yet.'
         : `${charts.escape(fmt.hours(m.hours))} h of submission work over ${m.working_days} working days = ${charts.escape(one(m.needed))}`
           + `<br>We have ${charts.escape(one(m.have))} after leave and holidays`
-          + (m.jobs.length ? `<br>Most from: ${m.jobs.map((j) => charts.escape(`${j.number} (${fmt.hours(j.hours)} h)`)).join(', ')}` : '')),
+          + (m.jobs.length ? `<br>Most from: ${m.jobs.map((j) => charts.escape(`${j.number} (${fmt.hours(j.hours)} h)`)).join(', ')}` : ''))
+      + ((m.maybe_needed || 0) > 0.004
+        ? `<br>Possible jobs, by their chance: ${charts.escape(one(m.maybe_needed))}`
+          + ((m.maybe_jobs || []).length ? ` (${m.maybe_jobs.map((j) => charts.escape(`${j.name} ${fmt.hours(j.needed)}`)).join(', ')})` : '')
+        : ''),
   }));
   const planned = data.months.filter((m) => !(m.nothing_planned && !m.hours));
   const over = planned.filter((m) => m.needed > m.have + 1e-9);
@@ -289,6 +294,7 @@ function needsByMonth(needs) {
         + 'The solid line is the engineers we have after leave and holidays; the dashed line is 85% of them, a well-used team. '
         + 'Tap or hover a column for its hours and jobs.',
     }),
+    window.options ? window.options.possibleJobs(needs, () => reloadNeeds()) : null,
     pending.length ? el('p', { class: 'muted small' },
       `${pending.map((m) => fmt.month(m.month)).join(', ')}: not planned yet. No submission is dated that far ahead`
       + (data.planned_until ? ` (the last is ${dateText(data.planned_until, { day: 'numeric', month: 'short', year: 'numeric' })})` : '')

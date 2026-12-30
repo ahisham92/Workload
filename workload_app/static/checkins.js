@@ -348,7 +348,8 @@ function personCard(p, data) {
     p.checkpoints.length
       ? el('ul', { class: 'ci-points' }, ...p.checkpoints.map((c) => el('li', { class: `ci-point ci-${c.level}` },
         el('span', { class: `pill pill-${LEVEL_TONE[c.level]}` }, LEVEL_LABEL[c.level]),
-        el('span', {}, dayFirstText(c.text)), seenButton(c))))
+        el('span', {}, dayFirstText(c.text)), seenButton(c),
+        window.options ? window.options.pointActions(c) : null)))
       : el('p', { class: 'muted ci-none' }, 'Nothing to raise. A quick hello will do.'));
 }
 
@@ -366,7 +367,8 @@ function checkpointTable(people) {
           el('span', { class: `pill pill-${LEVEL_TONE[c.level]}` }, LEVEL_LABEL[c.level])),
         el('td', {}, el('span', { class: 'who-chip' },
           el('span', { class: 'swatch', style: `background:${engineerColor(c.name)}` }), c.name)),
-        el('td', { class: 'ci-ask' }, dayFirstText(c.text), seenButton(c)))))));
+        el('td', { class: 'ci-ask' }, dayFirstText(c.text), seenButton(c),
+          window.options ? window.options.pointActions(c) : null))))));
 }
 
 /* What somebody said from their My day stays until the lead says they have

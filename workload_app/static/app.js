@@ -77,6 +77,17 @@ const fromPercent = (v) => (v === null || v === undefined || v === '' ? null
  * appears. Colour is never the only signal: the number itself is always there,
  * and a loss keeps its minus sign.
  */
+/** The right band for "Busy on real work": a person's grade's own, if it
+ *  was set on Team > Scoring rules, else 85% to 105%. */
+function utilBand(who) {
+  if (who && typeof state !== 'undefined') {
+    const person = (state.people || []).find((p) => p.name === who);
+    const band = person && (state.targets || {})[person.grade];
+    if (band && band.low !== undefined) return [band.low, band.high];
+  }
+  return [0.85, 1.05];
+}
+
 const tone = {
   /** Money and man-months: below zero is a loss. */
   amount: (v) => (v === null || v === undefined ? ''
@@ -85,8 +96,11 @@ const tone = {
   cpi: (v) => (v === null || v === undefined ? ''
     : v >= 1 ? 'ok' : v >= 0.8 ? 'warn' : 'bad'),
   /** Busy on real work — over is as much a problem as under. */
-  utilisation: (v) => (v === null || v === undefined ? ''
-    : v > 1.05 ? 'bad' : v >= 0.85 ? 'ok' : v >= 0.7 ? 'warn' : 'bad'),
+  utilisation: (v, who) => {
+    if (v === null || v === undefined) return '';
+    const [low, high] = utilBand(who);
+    return v > high + 1e-9 ? 'bad' : v >= low - 1e-9 ? 'ok' : v >= low - 0.15 ? 'warn' : 'bad';
+  },
   /** Distance from a target of 1.00, either side. */
   target: (v) => {
     if (v === null || v === undefined) return '';
@@ -1313,6 +1327,7 @@ function unfilledNote(report) {
   const names = (report.engineers || []).filter((n) =>
     ((report.per_engineer || {})[n] || {}).days_not_filled);
   if (!names.length) return null;
+  if (window.options) return window.options.gapsNote(report, names);
   const list = names.map((n) => `${n} ${notFilled(report.per_engineer[n]).replace(' not filled in yet', '')}`);
   return el('p', { class: 'msg msg-warn', style: 'margin-top:6px' },
     `Timesheets not filled in yet: ${list.join(', ')}. `
@@ -1352,7 +1367,7 @@ function renderFormation(report) {
     const e = report.per_engineer[name] || {};
     const p = people.get(name) || {};
     const util = e.utilisation;
-    const toneName = tone.utilisation(util);
+    const toneName = tone.utilisation(util, name);
     const esc = charts.escape;
     return {
       id: name, name, initials: initials(name), color: engineerColor(name),
@@ -1498,8 +1513,9 @@ function engineerBlock(name, report, overview) {
   const e = report.per_engineer[name];
   const hours = overview.engineers[name] || {};
   const util = e.utilisation;
-  const pill = util === null ? 'pill-info'
-    : util > 1.05 ? 'pill-bad' : util < 0.7 ? 'pill-warn' : 'pill-ok';
+  const utilTone = tone.utilisation(util, name);
+  const pill = util === null ? 'pill-info' : `pill-${utilTone || 'info'}`;
+  const [bandLow, bandHigh] = utilBand(name);
   const won = (report.heroes && report.heroes.wins && report.heroes.wins[name]) || 0;
 
   const measure = (label, value, hint, cls = '') => el('div', { class: 'measure' },
@@ -1526,13 +1542,13 @@ function engineerBlock(name, report, overview) {
         name,
         won ? el('span', { class: 'pill pill-info', title: 'months won in this period' },
           `top in ${won} month${won === 1 ? '' : 's'}`) : null),
-      el('span', { class: `pill ${pill}`, title: 'hours on projects and proposals against the hours they were there to work; 85 to 105% is right' },
+      el('span', { class: `pill ${pill}`, title: `hours on projects and proposals against the hours they were there to work; ${Math.round(bandLow * 100)} to ${Math.round(bandHigh * 100)}% is right` },
         `${fmt.pct(util)} busy on real work`)),
 
     el('div', { class: 'meter' },
       el('span', {
         style: `width:${Math.min(100, Math.round((util || 0) * 100))}%;`
-          + `background:${util > 1.05 ? 'var(--bad)' : 'var(--ok)'}`,
+          + `background:${util > bandHigh + 1e-9 ? 'var(--bad)' : 'var(--ok)'}`,
       })),
 
     el('div', { class: 'measures' },
@@ -2685,6 +2701,7 @@ function renderReference() {
                 onclick: () => { draft.credit_steps.splice(i, 1); renderReference(); } }, '✕')
             : ''))))))),
 
+    window.options ? window.options.targetsPanel() : null,
     scorecardPanel(draft, unlocked, cell));
 }
 
@@ -2788,6 +2805,7 @@ async function refreshAll() {
   ]);
   state.overview = overview;
   state.people = people.people || [];
+  state.targets = people.targets || {};
   state.projects = projects.projects;
   state.projectMetrics = projects.metrics;
   state.projectDrawings = new Map((projects.drawings || []).map((d) => [d.number, d]));
@@ -3310,7 +3328,7 @@ function renderTeamMember(data) {
       ['Busy on real work', fmt.pct(person.utilisation),
         (person.hours ? hoursSplit(person.hours) : `projects and proposals ${countedTo(data).short}`)
           + notFilled(person, ' · '),
-        tone.utilisation(person.utilisation)],
+        tone.utilisation(person.utilisation, chosen)],
       ['Efficiency (CPI)', fmt.ratio(person.cpi), 'earned ÷ actual',
         tone.cpi(person.cpi)],
       ['Plan adherence', fmt.pct(person.plan_adherence),
@@ -3709,6 +3727,10 @@ function openEngineerModal(person) {
       hint: 'a Manager keeps time each day for leading the team',
       options: grades.map(([value, label]) => ({ value, label })),
     }] : []),
+    ...(editing && known ? [{
+      name: 'skills', label: 'Good at', full: true,
+      hint: 'skills, with commas between, e.g. piles, sheet piles, Revit. Find (Ctrl K) then finds who knows what',
+    }] : []),
     ...(editing ? [{
       name: 'is_me', label: 'This is me', type: 'select',
       hint: 'marks them as you across the unit',
@@ -3722,6 +3744,7 @@ function openEngineerModal(person) {
     ...Object.fromEntries(years.map((y) => [
       `availability_${y}`, toPercent((person.availability || {})[y])])),
     grade: known ? known.grade : '',
+    skills: known ? (known.skills || []).join(', ') : '',
     is_me: person.short_name === state.myself ? 'yes' : 'no',
   } : {
     available_hours: 185,
@@ -3744,9 +3767,12 @@ function openEngineerModal(person) {
         : await api('/api/team', { method: 'POST', body });
       if (editing) {
         const name = result.engineer || person.short_name;
-        if (known && raw.grade && raw.grade !== known.grade) {
+        const personChange = {};
+        if (known && raw.grade && raw.grade !== known.grade) personChange.grade = raw.grade;
+        if (known && (raw.skills || '') !== (known.skills || []).join(', ')) personChange.skills = raw.skills || '';
+        if (Object.keys(personChange).length) {
           await api(`/api/people/${encodeURIComponent(name)}`,
-            { method: 'PUT', body: { grade: raw.grade } });
+            { method: 'PUT', body: personChange });
         }
         const wasMe = person.short_name === state.myself;
         if ((raw.is_me === 'yes') !== wasMe || (wasMe && name !== person.short_name)) {
@@ -4017,7 +4043,11 @@ function dueCell(task) {
   const today = todayLocal();
   const late = !task.done && task.due < today;
   return el('span', { class: late ? 'v-bad' : '' }, fmt.date(task.due),
-    late ? el('span', { class: 'muted small' }, ' overdue') : null);
+    late ? el('span', { class: 'muted small' }, ' overdue') : null,
+    late && window.options ? el('button', {
+      class: 'btn btn-sm opt-newdate', type: 'button', title: 'Give it a new date, or mark it done',
+      onclick: (event) => { event.stopPropagation(); window.options.moveTasks([task], event.currentTarget); },
+    }, 'New date') : null);
 }
 
 /* -- editing ----------------------------------------------------------- */

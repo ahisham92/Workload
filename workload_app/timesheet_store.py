@@ -394,6 +394,10 @@ class TimesheetStore:
             for column, kind in _LATER_COLUMNS.items():
                 if column not in have:
                     db.execute(f"ALTER TABLE rows ADD COLUMN {column} {kind}")
+            have = {row["name"] for row in db.execute("PRAGMA table_info(people)")}
+            if "skills" not in have:
+                # What each person is good at, comma separated: added later.
+                db.execute("ALTER TABLE people ADD COLUMN skills TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def _connect(self):
@@ -614,7 +618,7 @@ class TimesheetStore:
 
     def save_person(self, name: str, *, team_id: Any = _KEEP,
                     grade: Any = _KEEP, capacity_hours: Any = _KEEP,
-                    active: Any = _KEEP) -> None:
+                    active: Any = _KEEP, skills: Any = _KEEP) -> None:
         """Add or change one person. Anything not passed is left as it was."""
         with self._connect() as db:
             db.execute(
@@ -622,7 +626,7 @@ class TimesheetStore:
                 "ON CONFLICT(name) DO NOTHING", (name, now()))
             for column, value in (("team_id", team_id), ("grade", grade),
                                   ("capacity_hours", capacity_hours),
-                                  ("active", active)):
+                                  ("active", active), ("skills", skills)):
                 if value is not _KEEP:
                     db.execute(f"UPDATE people SET {column} = ? WHERE name = ?",
                                (value, name))

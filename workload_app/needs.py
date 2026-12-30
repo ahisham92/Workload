@@ -418,10 +418,104 @@ MONTHS_AHEAD = 6
 WELL_USED = 0.85
 
 
+#: How many possible jobs a unit can list.
+MAX_POSSIBLE = 40
+
+
+def _month_key(value: Any) -> Optional[str]:
+    """``YYYY-MM`` from a month, a date, or day-first ``MM/YYYY``."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m", "%Y-%m-%d", "%m/%Y", "%d/%m/%Y"):
+        try:
+            return _dt.datetime.strptime(text, fmt).strftime("%Y-%m")
+        except ValueError:
+            continue
+    return None
+
+
+def clean_possible(raw: Any) -> List[Dict[str, Any]]:
+    """Possible jobs as typed: a name, how many engineer-months of work, the
+    months it would run, and the chance of winning it in %."""
+    from .model import ValidationError
+    if raw in (None, ""):
+        return []
+    if not isinstance(raw, list):
+        raise ValidationError(["The possible jobs could not be read."])
+    out: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    for i, job in enumerate(raw[:MAX_POSSIBLE], start=1):
+        if not isinstance(job, dict):
+            continue
+        name = " ".join(str(job.get("name") or "").split())[:80]
+        if not name:
+            continue
+        try:
+            mm = float(job.get("mm") or 0)
+            chance = float(job.get("chance") if job.get("chance") not in (None, "") else 50)
+        except (TypeError, ValueError):
+            errors.append(f"{name}: the man-months and the chance must be numbers.")
+            continue
+        start, end = _month_key(job.get("start")), _month_key(job.get("end"))
+        if not math.isfinite(mm) or mm <= 0 or mm > 1000:
+            errors.append(f"{name}: give the work in engineer-months, more than 0.")
+            continue
+        if not 0 <= chance <= 100:
+            errors.append(f"{name}: the chance is from 0% to 100%.")
+            continue
+        if not start or not end:
+            errors.append(f"{name}: give the first and last month it would run.")
+            continue
+        if end < start:
+            errors.append(f"{name}: the last month is before the first.")
+            continue
+        out.append({"name": name, "number": " ".join(str(job.get("number") or "").split())[:40],
+                    "mm": round(mm, 2), "chance": round(chance), "start": start, "end": end})
+    if errors:
+        raise ValidationError(errors)
+    return out
+
+
+def read_possible(stored: Optional[str]) -> List[Dict[str, Any]]:
+    import json
+    try:
+        jobs = json.loads(stored or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [j for j in jobs if isinstance(j, dict) and j.get("start") and j.get("end")]
+
+
+def _months_between(start: str, end: str) -> List[str]:
+    year, month = int(start[:4]), int(start[5:7])
+    out = []
+    while f"{year:04d}-{month:02d}" <= end and len(out) < 120:
+        out.append(f"{year:04d}-{month:02d}")
+        month += 1
+        if month > 12:
+            year, month = year + 1, 1
+    return out
+
+
+def possible_by_month(possible: Sequence[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
+    """month -> job name -> engineers it would need there, weighted by the
+    chance of winning it (an even spread over the months it runs)."""
+    out: Dict[str, Dict[str, float]] = defaultdict(dict)
+    for job in possible:
+        months = _months_between(job["start"], job["end"])
+        if not months:
+            continue
+        each = float(job["mm"]) / len(months)
+        for month in months:
+            out[month][job["name"]] = out[month].get(job["name"], 0.0) + each * float(job["chance"]) / 100.0
+    return out
+
+
 def monthly(*, prep: Sequence[Tuple[str, str, _dt.date, float]],
             roster: Sequence[Dict[str, Any]], config: Dict[str, Any],
             today: _dt.date, management: Optional[Mapping[str, float]] = None,
-            months: int = MONTHS_AHEAD) -> Dict[str, Any]:
+            months: int = MONTHS_AHEAD,
+            possible: Sequence[Dict[str, Any]] = ()) -> Dict[str, Any]:
     """People needed against people we have, month by month (engineers).
 
     The work is the same submission preparation the weekly answer counts:
@@ -438,6 +532,7 @@ def monthly(*, prep: Sequence[Tuple[str, str, _dt.date, float]],
     engineers = [p for p in roster if p.get("active", True)
                  and people_module.role_of(p.get("grade")) == people_module.ROLE_ENGINEERING]
     last_planned = max((day for _n, _j, day, _h in prep), default=None)
+    maybe = possible_by_month(possible)
     out = []
     first = today
     for _ in range(months):
@@ -463,6 +558,11 @@ def monthly(*, prep: Sequence[Tuple[str, str, _dt.date, float]],
             "jobs": [{"number": n, "hours": round(h, 1)} for n, h in
                      sorted(demand.items(), key=lambda kv: -kv[1]) if h >= 0.5][:5],
             "nothing_planned": last_planned is None or first > last_planned,
+            # Possible jobs, weighted by their chance: a lighter part on top.
+            "maybe_needed": round(sum(maybe.get(first.strftime("%Y-%m"), {}).values()), 2),
+            "maybe_jobs": [{"name": n, "needed": round(v, 2)} for n, v in sorted(
+                maybe.get(first.strftime("%Y-%m"), {}).items(), key=lambda kv: -kv[1])
+                if v >= 0.05][:5],
         })
         first = nxt
     return {"months": out, "engineers": len(engineers), "well_used": WELL_USED,

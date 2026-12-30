@@ -236,13 +236,28 @@ def build(wb: Unit, kind: str = "year", year: Optional[int] = None,
     upto = counted_to(wb, index)
     capacity = _capacity(wb, period, upto)
     booked = _booked(wb, index, period, upto)
-    team = _team_totals(projects, capacity, booked, hours_per_mm)
     days_booked = _days_booked(index)
+    away = typed_away(wb)
+    empty_dates: Dict[str, List[_dt.date]] = {}
+    away_dates: Dict[str, List[_dt.date]] = {}
     empty = _empty_days(days_booked, period.start,
-                        min(period.end, upto) if period.end else None)
+                        min(period.end, upto) if period.end else None,
+                        away=away, dates=empty_dates, away_dates=away_dates)
+    # A day said to be away (Planner, Who is off) with nothing on the
+    # timesheet is time off, not a day of real work missing.
+    a_day = _a_day(wb)
+    for name, days in away_dates.items():
+        if days:
+            booked[name]["time_off"] += len(days) * a_day
+    team = _team_totals(projects, capacity, booked, hours_per_mm)
     per_engineer = _per_engineer(projects, engineers, capacity, hours_per_mm,
                                  index, period, booked, empty)
     _add_rework(per_engineer, wb, engineers)
+    for name in engineers:
+        if name in per_engineer:
+            per_engineer[name]["days_not_filled_dates"] = [
+                d.isoformat() for d in empty_dates.get(name, [])][-90:]
+            per_engineer[name]["days_marked_away"] = len(away_dates.get(name, []))
     # The team's empty days are each person's added up.
     team["days_not_filled"] = sum(per_engineer[name]["days_not_filled"]
                                   for name in engineers if name in capacity)
@@ -466,8 +481,43 @@ def _days_booked(index: TimesheetIndex) -> Dict[str, set]:
     return out
 
 
+def typed_away(wb: Unit) -> Dict[str, set]:
+    """The days each person was said to be away, typed in the app (not the
+    leave the timesheets carry, which is on the timesheet already)."""
+    out: Dict[str, set] = defaultdict(set)
+    try:
+        absences = wb.store.absences()
+    except Exception:                      # a unit without a store
+        return out
+    for absence in absences:
+        try:
+            first = _dt.date.fromisoformat(absence["start"])
+            last = _dt.date.fromisoformat(absence["end"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if absence.get("person") in (None, "", "*"):
+            continue
+        day = first
+        while day <= last:
+            out[absence["person"]].add(day)
+            day += _dt.timedelta(days=1)
+    return out
+
+
+def _a_day(wb: Unit) -> float:
+    """The hours in one working day, as the planner counts them."""
+    try:
+        from . import tasks as task_list
+        return float(task_list.hours_per_day(task_list.settings(wb)))
+    except Exception:
+        return 8.0
+
+
 def _empty_days(booked: Dict[str, set], start: Optional[_dt.date],
-                end: Optional[_dt.date]) -> Dict[str, int]:
+                end: Optional[_dt.date], *, away: Optional[Dict[str, set]] = None,
+                dates: Optional[Dict[str, List[_dt.date]]] = None,
+                away_dates: Optional[Dict[str, List[_dt.date]]] = None
+                ) -> Dict[str, int]:
     """Each person's working days from ``start`` to ``end`` with nothing on
     their timesheet: no project, no code, no leave.
 
@@ -488,7 +538,13 @@ def _empty_days(booked: Dict[str, set], start: Optional[_dt.date],
         if there and len(filled) * 2 > len(there):
             for name in there:
                 if day not in booked[name]:
+                    if away and day in away.get(name, ()):
+                        if away_dates is not None:
+                            away_dates.setdefault(name, []).append(day)
+                        continue
                     out[name] += 1
+                    if dates is not None:
+                        dates.setdefault(name, []).append(day)
         day += _dt.timedelta(days=1)
     return out
 
@@ -783,12 +839,13 @@ def _monthly_scores(wb, index, projects, engineers, period, as_at, hours_per_mm,
     # Reports frozen on a day count that day as done: frozen on 30 September,
     # September is a finished month. On the live date, today is still going.
     frozen = wb.as_at() is not None
+    away = typed_away(wb)
     out: List[Dict[str, Any]] = []
     for label, first, last in _months_in(period):
         if last > as_at or (last == as_at and not frozen):
             continue                      # not finished yet, so not scored
         per: Dict[str, Dict[str, Any]] = {}
-        empty = _empty_days(days_booked, first, last)
+        empty = _empty_days(days_booked, first, last, away=away)
         for name in engineers:
             jobs = buckets.get(label, {}).get(name, {})
             # Project work only, the way the period figures count it: leave

@@ -2085,6 +2085,7 @@ class WorkloadApp:
              lambda ctx, q, b, row: ctx.service.delete_deliverable(_int(row)), "manager"),
             # -- the establishment: teams, grades, and where to move people
             ("GET", "/api/people", s("roster"), "manager"),
+            ("PUT", "/api/grade-targets", s("save_grade_targets", body=True), "manager"),
             ("PUT", "/api/people/{}", s("save_person", body=True), "manager"),
             ("DELETE", "/api/people/{}", s("remove_person"), "manager"),
             ("POST", "/api/people/move", s("move_people", body=True), "manager"),
@@ -2241,6 +2242,8 @@ class WorkloadApp:
             ("POST", "/api/tasks", s("add_task", body=True), "manager"),
             ("PUT", "/api/tasks/settings",
              s("save_task_settings", body=True), "manager"),
+            ("POST", "/api/tasks/move", s("move_tasks", body=True), "manager"),
+            ("PUT", "/api/needs/possible", s("save_possible_jobs", body=True), "manager"),
             ("POST", "/api/tasks/series/delete",
              s("delete_task_series", body=True), "manager"),
             ("POST", "/api/tasks/generate/submissions",
